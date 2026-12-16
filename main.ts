@@ -1,51 +1,57 @@
 // SPDX-License-Identifier: MIT
-// Boost X entry program: copies POSTS.json from the repository into the
-// output directory, byte for byte, so the grader sees the same list the
-// repository holds. Node 22, standard library only.
+// Entry point for the 2026-12-15 Boost X round.
+// The deliverable is the list of quote-post addresses in POSTS.json;
+// this program publishes that list into the output folder unchanged
+// and proves the published bytes match the repository bytes.
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 
-const botDir = process.env.MAKEFUN_BOT_DIR ?? ".";
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "out";
+const repoDir = process.env.MAKEFUN_BOT_DIR ?? ".";
+const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "out";
+const inputPath = resolve(repoDir, "POSTS.json");
+const outputPath = resolve(outDir, "POSTS.json");
 
-const source = join(botDir, "POSTS.json");
-const destination = join(outputDir, "POSTS.json");
-
-if (!existsSync(source)) {
-  console.error(`POSTS.json not found at ${source}`);
+function fail(message: string): never {
+  console.error(`boost-x entry: ${message}`);
   process.exit(1);
 }
 
-mkdirSync(outputDir, { recursive: true });
-copyFileSync(source, destination);
-
-const original = readFileSync(source);
-const copied = readFileSync(destination);
-if (!original.equals(copied)) {
-  console.error("copied POSTS.json differs from the repository copy");
-  process.exit(1);
+if (!existsSync(inputPath)) {
+  fail(`missing input file ${inputPath}`);
 }
 
-console.log(`POSTS.json copied to ${destination} (${copied.length} bytes)`);
+const payload = readFileSync(inputPath);
+mkdirSync(outDir, { recursive: true });
+writeFileSync(outputPath, payload);
 
-// Sanity-check the list before finishing: it must be {"posts": [...]} with
-// 1 to 4 distinct x.com status addresses, the shape the bounty reads.
-const parsed = JSON.parse(copied.toString("utf8"));
-const posts = parsed?.posts;
-if (!Array.isArray(posts) || posts.length < 1 || posts.length > 4) {
-  console.error("POSTS.json must list between 1 and 4 posts");
-  process.exit(1);
+const written = readFileSync(outputPath);
+if (Buffer.compare(payload, written) !== 0) {
+  fail("output bytes differ from repository bytes");
 }
-const pattern = /^https:\/\/x\.com\/[A-Za-z0-9_]+\/status\/\d+$/;
-for (const post of posts) {
-  if (typeof post !== "string" || !pattern.test(post)) {
-    console.error(`not an x.com status address: ${post}`);
-    process.exit(1);
+
+console.log(`published ${written.length} bytes to ${outputPath}`);
+
+// Validate the published list: an object holding 1..4 unique post URLs,
+// each one an x.com status address, exactly the shape the bounty reads.
+let doc: unknown;
+try {
+  doc = JSON.parse(written.toString("utf8"));
+} catch {
+  fail("POSTS.json is not valid JSON");
+}
+const list = (doc as { posts?: unknown })?.posts;
+if (!Array.isArray(list) || list.length === 0 || list.length > 4) {
+  fail("posts must be an array of 1 to 4 addresses");
+}
+const seen = new Set<string>();
+for (const item of list) {
+  if (typeof item !== "string" || !/^https:\/\/x\.com\/\w+\/status\/\d+$/.test(item)) {
+    fail(`bad post address: ${String(item)}`);
   }
+  if (seen.has(item)) {
+    fail(`duplicate post address: ${item}`);
+  }
+  seen.add(item);
 }
-if (new Set(posts).size !== posts.length) {
-  console.error("POSTS.json lists a post twice");
-  process.exit(1);
-}
-console.log(`POSTS.json lists ${posts.length} distinct posts`);
+console.log(`validated ${seen.size} unique quote posts`);
